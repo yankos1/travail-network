@@ -1,4 +1,4 @@
-import be.ephec.network.common.Paquet;
+import be.ephec.network.protocol.Paquet;
 import org.junit.Test;
 
 

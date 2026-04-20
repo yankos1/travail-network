@@ -1,4 +1,4 @@
-package be.ephec.network.common;
+package be.ephec.network.protocol;
 
 public class Paquet {
     private int totalSIze; //16 bits
