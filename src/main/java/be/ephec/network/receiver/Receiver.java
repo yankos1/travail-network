@@ -25,7 +25,7 @@ public class Receiver {
     static void main(String[] args) throws Exception {
         if (args.length != 2) {
             System.err.println("Usage: Récepteur <port> <fichier>");
-
+            return;
         }
         int port = Integer.parseInt(args[0]);
         String file = args[1];
@@ -34,19 +34,29 @@ public class Receiver {
     }
 
     private void start(int port, String file) throws Exception {
-        this.socket = new DatagramSocket(port);
+        try{
+            this.socket = new DatagramSocket(port);
 
-        currentSeqNum = new Random().nextInt(65536); //num de sequence initial (recepteur)
+            currentSeqNum = new Random().nextInt(65536); //num de sequence initial (recepteur)
 
-        //handshake
-        if (!performHandshake()) {
-            System.err.println("Erreur du handshake");
-            return;
+            //handshake
+            if (!performHandshake()) {
+                System.err.println("Erreur du handshake");
+                return;
+            }
+
+            //réception du fichier
+            receiveFile(file);
+            System.out.println("Chemin fichier: " + new File(file).getAbsolutePath());
+        } catch (Exception e) {
+            System.err.println(e.getMessage());
+        } finally {
+            if (socket != null && !socket.isClosed()) {
+                socket.close();
+                System.out.println("Socket receiver fermé");
+            }
         }
 
-        //réception du fichier
-        receiveFile(file);
-        System.out.println("Chemin fichier: " + new File(file).getAbsolutePath());
     }
 
     private boolean performHandshake() throws Exception {
@@ -58,14 +68,12 @@ public class Receiver {
         }
         //expectedSeqNum = (syn.getSeqNum() + 1) & 0xFFFF;
 
-        System.out.println("SYN recu");
-
         //envoyer SYN+ACK
         Paquet synAck = new Paquet(currentSeqNum, true, true, false, false, null);
         sendPacket(synAck);
 
         currentSeqNum = Paquet.nextSeq(currentSeqNum);
-        System.out.println("SYN+ACK envoyé");
+        System.out.println("[SEND] SYN+ACK");
 
         //attendre ACK final
         Paquet finalAck = receivePacket();
@@ -74,7 +82,8 @@ public class Receiver {
             return false;
         }
 
-        expectedSeqNum = Paquet.nextSeq(finalAck.getSeqNum());
+        expectedSeqNum = finalAck.getSeqNum();
+        expectedSeqNum = Paquet.nextSeq(expectedSeqNum);
         System.out.println("Connection établie avec " + senderAdress);
         return true;
     }
@@ -135,7 +144,7 @@ public class Receiver {
 
         Paquet ack = new Paquet(currentSeqNum, false, true, false, false, ackData);
         sendPacket(ack);
-        System.out.println("ACK envoyé pour "+ackNum);
+        System.out.println("[SEND ACK] " + ackNum);
         currentSeqNum = Paquet.nextSeq(currentSeqNum);
     }
 
@@ -147,11 +156,11 @@ public class Receiver {
 
     private void performClosing(Paquet p) {
         System.out.println("FIN recu seq="+p.getSeqNum());
-        int ackNum = Paquet.nextSeq(p.getSeqNum());
+        //int ackNum = Paquet.nextSeq(p.getSeqNum());
 
-        Paquet finAck = new Paquet(ackNum, false, true, true, false, null);
+        Paquet finAck = new Paquet(currentSeqNum, false, true, true, false, null);
         sendPacket(finAck);
-        System.out.println("FIN+ACK envoyé pour "+p.getSeqNum());
+        System.out.println("[SEND] FIN+ACK");
 
         currentSeqNum = Paquet.nextSeq(currentSeqNum);
 
@@ -164,7 +173,7 @@ public class Receiver {
                 System.err.println("Reponse de fermeture inattendue : "+ack);
             }
         } catch (Exception e) {
-            throw new RuntimeException(e);
+            System.err.println("Erreur fermeture : " + e.getMessage());
         }
     }
 
@@ -176,7 +185,21 @@ public class Receiver {
         senderAdress = dp.getAddress();
         senderPort = dp.getPort();
 
-        return Paquet.fromBytes(Arrays.copyOf(dp.getData(), dp.getLength()));
+        Paquet paquet = Paquet.fromBytes(Arrays.copyOf(dp.getData(), dp.getLength()));
+
+        System.out.println(
+                "[RECU] " +
+                        dp.getAddress().getHostAddress() +
+                        ":" +
+                        dp.getPort() +
+                        " | seq=" + paquet.getSeqNum() +
+                        " SYN=" + paquet.isSyn() +
+                        " ACK=" + paquet.isAck() +
+                        " FIN=" + paquet.isFin() +
+                        " RST=" + paquet.isRst()
+        );
+
+        return paquet;
     }
 
 

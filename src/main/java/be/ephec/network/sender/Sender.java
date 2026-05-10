@@ -11,7 +11,7 @@ import java.util.Random;
 
 public class Sender {
 
-    private static final int CHUNK_SIZE = 1024;
+    private static final int CHUNK_SIZE = 512;
     private static final int MAX_ATTEMPTS = 3;
     private DatagramSocket socket;
     private InetAddress receiverAddress;
@@ -28,6 +28,7 @@ public class Sender {
     static void main(String[] args) {
         if (args.length != 3) {
             System.err.println("Usage: Emetteur <ip> <port> <fichier>");
+            return;
         }
         String ip = args[0];
         int port = Integer.parseInt(args[1]);
@@ -57,7 +58,12 @@ public class Sender {
             performClosing();
 
         } catch (IOException e) {
-            throw new RuntimeException(e);
+            System.err.println(e.getMessage());
+        } finally {
+            if (socket != null && !socket.isClosed()) {
+                socket.close();
+                System.out.println("Socket sender fermé");
+            }
         }
 
     }
@@ -81,26 +87,20 @@ public class Sender {
     }
 
     private boolean performHandShake() throws SocketException {
-        for (int attempt = 1; attempt < MAX_ATTEMPTS; attempt++) {
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             System.out.println("Envoie SYN (tentative " + (attempt) + ")");
 
             //envoyer SYN
             Paquet syn = new Paquet(currentSeqNum, true, false, false, false, null);
             sendPacket(syn);
 
-            socket.setSoTimeout(1000);
+            socket.setSoTimeout(3000);
             try {
                 //attendre SYN+ACK
-                byte[] buffer = new byte[CHUNK_SIZE];
-                DatagramPacket dp = new DatagramPacket(buffer, buffer.length);
-
-                socket.receive(dp);
-
-                Paquet reponse = Paquet.fromBytes(Arrays.copyOf(dp.getData(), dp.getLength()));
+                Paquet reponse = receivePacket();
 
                 //verifier SYN +ACK
                 if (reponse.isSyn() && reponse.isAck()) {
-                    System.out.println("recu SYN+ACK");
 
                     currentSeqNum = Paquet.nextSeq(currentSeqNum);
 
@@ -127,7 +127,7 @@ public class Sender {
         Paquet fin = new Paquet(currentSeqNum, false, false, true, false, null);
         sendPacket(fin);
         currentSeqNum = Paquet.nextSeq(currentSeqNum);
-        System.out.println("envoie FIN=");
+        System.out.println("[SEND] FIN");
 
         try {
             Paquet finAck = receivePacket();
@@ -159,24 +159,37 @@ public class Sender {
         DatagramPacket dp = new DatagramPacket(buf, buf.length);
         socket.receive(dp);
 
-        return Paquet.fromBytes(Arrays.copyOf(dp.getData(), dp.getLength()));
+        Paquet paquet = Paquet.fromBytes(Arrays.copyOf(dp.getData(), dp.getLength()));
+
+        System.out.println(
+                "[RECU] " +
+                        dp.getAddress().getHostAddress() +
+                        ":" +
+                        dp.getPort() +
+                        " | seq=" + paquet.getSeqNum() +
+                        " SYN=" + paquet.isSyn() +
+                        " ACK=" + paquet.isAck() +
+                        " FIN=" + paquet.isFin() +
+                        " RST=" + paquet.isRst()
+        );
+
+        return paquet;
     }
 
     private void sendAndWaitAck(Paquet p) {
         boolean ackRecu = false;
 
         while (!ackRecu) {
-            System.out.println("Envoie paquet seq=" + p.getSeqNum());
+            System.out.println("[SEND DATA] seq=" + p.getSeqNum());
             sendPacket(p);
 
             try {
-                socket.setSoTimeout(1000);
+                socket.setSoTimeout(3000);
 
                 while (true) {
                     Paquet ack = receivePacket();
                     if (ack.isAck() && ack.getData() != null && ack.getData().length == 2) {
                         int ackNum = ((ack.getData()[0] & 0xFF) << 8) | (ack.getData()[1] & 0xFF);
-                        System.out.println("ACK recu pour " + ackNum);
 
                         if (ackNum == p.getSeqNum()) {
                             System.out.println("ACK valide pour " + ackNum);
@@ -204,8 +217,13 @@ public class Sender {
                         }
                     }
                 }
+            } catch (SocketTimeoutException e) {
+
+                System.out.println("Timeout ACK => retransmission");
+
             } catch (IOException e) {
-                throw new RuntimeException(e);
+
+                e.printStackTrace();
             }
         }
     }
