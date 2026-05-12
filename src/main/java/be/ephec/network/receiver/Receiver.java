@@ -8,9 +8,7 @@ import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
-import java.util.Arrays;
-import java.util.Random;
-import java.util.TreeMap;
+import java.util.*;
 
 public class Receiver {
     private DatagramSocket socket;
@@ -21,8 +19,9 @@ public class Receiver {
     private int expectedSeqNum; //prochain seq attendu de l'emetteur
 
     private final TreeMap<Integer, byte[]> buffer = new TreeMap<>();
+    private final Set<Integer> receivedSeqs = new HashSet<>();
 
-    static void main(String[] args) throws Exception {
+    static void main(String[] args){
         if (args.length != 2) {
             System.err.println("Usage: Récepteur <port> <fichier>");
             return;
@@ -33,7 +32,7 @@ public class Receiver {
         new Receiver().start(port, file);
     }
 
-    private void start(int port, String file) throws Exception {
+    private void start(int port, String file){
         try{
             this.socket = new DatagramSocket(port);
 
@@ -66,17 +65,28 @@ public class Receiver {
             System.err.println("paquet syn attendu, recu : " + syn);
             return false;
         }
-        //expectedSeqNum = (syn.getSeqNum() + 1) & 0xFFFF;
 
         //envoyer SYN+ACK
         Paquet synAck = new Paquet(currentSeqNum, true, true, false, false, null);
-        sendPacket(synAck);
 
-        currentSeqNum = Paquet.nextSeq(currentSeqNum);
+        sendPacket(synAck);
         System.out.println("[SEND] SYN+ACK");
 
+        currentSeqNum = Paquet.nextSeq(currentSeqNum); //prochain paquet envoyé utilisera le seq suivant
+
+        //timeout si pas ACK final
+        socket.setSoTimeout(3000);
+
+        Paquet finalAck;
+        try {
         //attendre ACK final
-        Paquet finalAck = receivePacket();
+        finalAck = receivePacket();
+
+        }catch (Exception e) {
+            System.err.println("Timeout ACK final handshake");
+            return false;
+        }
+
         if (!finalAck.isAck()) {
             System.err.println("paquet ack attendu, recu : " + finalAck);
             return false;
@@ -84,6 +94,7 @@ public class Receiver {
 
         expectedSeqNum = finalAck.getSeqNum();
         expectedSeqNum = Paquet.nextSeq(expectedSeqNum);
+        socket.setSoTimeout(0);
         System.out.println("Connection établie avec " + senderAdress);
         return true;
     }
@@ -109,26 +120,45 @@ public class Receiver {
                 //DATA
                 int seq = p.getSeqNum();
                 byte[] data = p.getData();
+
                 if (data == null || data.length == 0) continue;
+
+
+
+                if (receivedSeqs.contains(seq)) {
+                    //si la seq existe le paquet est un doublon
+                    System.err.println("Doublon recu : " + seq);
+
+                    sendAck((expectedSeqNum - 1) & 0xFFFF);//dernier ack
+
+                    continue;
+                }
+                receivedSeqs.add(seq);
 
                 //a : exactement paquet attendu
                 if (seq == expectedSeqNum) {
                     fos.write(data);
+                    receivedSeqs.remove(seq); //nettoyage memoire
                     expectedSeqNum = Paquet.nextSeq(expectedSeqNum);
 
                     //vider le buffer
                     while (buffer.containsKey(expectedSeqNum)) {
                         byte[] nextData = buffer.remove(expectedSeqNum);
                         fos.write(nextData);
+                        receivedSeqs.remove(expectedSeqNum); //nettoyage memoire
                         expectedSeqNum = Paquet.nextSeq(expectedSeqNum);
                     }
                     sendAck((expectedSeqNum -1)& 0xFFFF);
                 }
                 //cas b : paquet est en avance
                 else if (isAhead(seq, expectedSeqNum)) {
-                    //buffer et eviter les doublons
+                    //buffer sans ecriture
                     buffer.putIfAbsent(seq, data);
 
+                    sendAck((expectedSeqNum -1)& 0xFFFF);
+                }
+                //cas c : paquet en retard
+                else {
                     sendAck((expectedSeqNum -1)& 0xFFFF);
                 }
             }
@@ -151,7 +181,7 @@ public class Receiver {
     private boolean isAhead(int seq, int expectedSeqNum) {
         int diff = (seq - expectedSeqNum) & 0xFFFF;
 
-        return diff < (65536 / 2); // la diff est < a la moitié
+        return diff > 0 && diff < (65536 / 2); // la diff est < a la moitié
     }
 
     private void performClosing(Paquet p) {
@@ -209,7 +239,7 @@ public class Receiver {
             DatagramPacket dp = new DatagramPacket(bytes, bytes.length, senderAdress, senderPort);
             socket.send(dp);
         } catch (IOException e) {
-            throw new RuntimeException("erreur d'envoie"+ e);
+            System.err.println("erreur d'envoie"+ e.getMessage());
         }
     }
 }

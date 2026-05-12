@@ -7,6 +7,8 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.net.*;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Random;
 
 public class Sender {
@@ -18,9 +20,13 @@ public class Sender {
     private int receiverPort;
     private int currentSeqNum;
 
-    int windowSize = 256;
+    private static final int windowSize = 256;
+    Map<Integer, Paquet> paquetNonAck = new HashMap<>();
+
+    private int baseSeqNum;
 
     private int lastAckNum = -1;
+    private int retransmissionAttempts = 0;
     private int duplicateAckCount = 0;
     private int lastAckPacketSeq = -1;
 
@@ -72,21 +78,85 @@ public class Sender {
         File file = new File(filePath);
         try (FileInputStream fis = new FileInputStream(file)) {
             byte[] buffer = new byte[CHUNK_SIZE];
-            int bytesRead;
 
-            while ((bytesRead = fis.read(buffer)) != -1) {
-                byte[] data = new byte[bytesRead];
-                System.arraycopy(buffer, 0, data, 0, bytesRead);
-                Paquet paquet = new Paquet(currentSeqNum, false, false, false, false, data);
+            boolean endOfFile = false;
+            socket.setSoTimeout(2000);
 
-                //fiable
-                sendAndWaitAck(paquet);
-                currentSeqNum = Paquet.nextSeq(currentSeqNum);
+            while (!endOfFile || !paquetNonAck.isEmpty()) {
+                //remplir la window
+                while (!endOfFile && paquetNonAck.size() < windowSize) {
+                    int bytesRead =  fis.read(buffer);
+
+                    if (bytesRead == -1) {
+                        endOfFile = true;
+                        break;
+                    }
+
+                    byte[] data = Arrays.copyOf(buffer, bytesRead);
+                    Paquet paquet = new Paquet(currentSeqNum, false, false, false, false, data);
+
+                    sendPacket(paquet);
+                    paquetNonAck.put(currentSeqNum, paquet);
+                    System.out.println("[SEND DATA] seq=" + currentSeqNum);
+                    currentSeqNum = Paquet.nextSeq(currentSeqNum);
+                }
+                //attendre ack
+                try {
+
+                    Paquet ack = receivePacket();
+
+                    if (ack.isAck() &&
+                            ack.getData() != null &&
+                            ack.getData().length == 2) {
+                        //ack valide = connexion fonctionne donc compteur timeout reset
+                        retransmissionAttempts = 0;
+
+                        int ackNum = ((ack.getData()[0] & 0xFF) << 8) | (ack.getData()[1] & 0xFF);
+
+                        //3 ack dupliqués
+                        if (ackNum == lastAckNum && ack.getSeqNum() != lastAckPacketSeq) {
+                            duplicateAckCount++;
+                        } else {
+                            lastAckNum = ackNum;
+                            duplicateAckCount = 1;
+                        }
+
+                        lastAckPacketSeq = ack.getSeqNum();
+
+                        if (duplicateAckCount == MAX_ATTEMPTS) {
+                            System.err.println("3 duplicate ACK -> retransmission");
+
+                            retransmitUnackedPackets();
+                            duplicateAckCount = 0;
+                        }
+
+                        System.out.println("[ACK] " + ackNum);
+
+                        //supprimer paquets confirmés
+                        paquetNonAck.entrySet().removeIf(
+                                entry -> entry.getKey() <= ackNum
+                        );
+
+                        baseSeqNum = Paquet.nextSeq(ackNum);
+                    }
+
+                    //si aucun ack recu avant le timeout on considere que le pacquet est perdus, les paquets non confirmés sont retransmis
+                } catch (SocketTimeoutException e) {
+                    retransmissionAttempts++;
+
+                    System.err.println("Timeout : tentative " + retransmissionAttempts);
+
+                    if (retransmissionAttempts >= MAX_ATTEMPTS) {
+                        System.err.println("Echec de transmission après 3 tentatives");
+                        return;
+                    }
+                    retransmitUnackedPackets();
+                }
             }
-        }
+            }
     }
 
-    private boolean performHandShake() throws SocketException {
+    private boolean performHandShake() throws IOException {
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             System.out.println("Envoie SYN (tentative " + (attempt) + ")");
 
@@ -144,14 +214,11 @@ public class Sender {
 
     }
 
-    private void sendPacket(Paquet p) {
-        try {
+    private void sendPacket(Paquet p) throws IOException {
             byte[] bytes = p.toBytes();
+
             DatagramPacket dp = new DatagramPacket(bytes, bytes.length, receiverAddress, receiverPort);
             socket.send(dp);
-        } catch (IOException e) {
-            throw new RuntimeException(e);
-        }
     }
 
     private Paquet receivePacket() throws IOException {
@@ -176,58 +243,14 @@ public class Sender {
         return paquet;
     }
 
-    private void sendAndWaitAck(Paquet p) {
-        boolean ackRecu = false;
+    private void retransmitUnackedPackets() throws IOException {
+        for (Paquet p : paquetNonAck.values()) {
 
-        while (!ackRecu) {
-            System.out.println("[SEND DATA] seq=" + p.getSeqNum());
+            System.out.println("[RETRANSMISSION] seq=" + p.getSeqNum());
+
             sendPacket(p);
-
-            try {
-                socket.setSoTimeout(3000);
-
-                while (true) {
-                    Paquet ack = receivePacket();
-                    if (ack.isAck() && ack.getData() != null && ack.getData().length == 2) {
-                        int ackNum = ((ack.getData()[0] & 0xFF) << 8) | (ack.getData()[1] & 0xFF);
-
-                        if (ackNum == p.getSeqNum()) {
-                            System.out.println("ACK valide pour " + ackNum);
-                            ackRecu = true;
-
-                            duplicateAckCount = 0;
-                            lastAckNum = -1;
-                            lastAckPacketSeq = 1;
-                            break;
-                        }
-
-                        if (ackNum == lastAckNum && ack.getSeqNum() != lastAckPacketSeq) {
-                            duplicateAckCount++;
-                        } else {
-                            lastAckNum = ackNum;
-                            duplicateAckCount = 1;
-                        }
-
-                        lastAckPacketSeq = ack.getSeqNum();
-
-                        if (duplicateAckCount >=3){
-                            System.out.println("3 ACK d'affilée pour meme num => retransmission");
-                            sendPacket(p);
-                            duplicateAckCount = 0;
-                        }
-                    }
-                }
-            } catch (SocketTimeoutException e) {
-
-                System.out.println("Timeout ACK => retransmission");
-
-            } catch (IOException e) {
-
-                e.printStackTrace();
-            }
         }
     }
-
 }
 
 
