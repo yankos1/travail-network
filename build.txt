@@ -1,0 +1,25 @@
+le projet nécessite: 
+- java 25
+- javac
+
+java -version
+javac -version
+
+Compilation du projet:
+mkdir out
+javac -d out src/main/java/be/ephec/network/protocol/*.java src/main/java/be/ephec/network/sender/*.java src/main/java/be/ephec/network/receiver/*.java
+
+Lancement du Receiver:
+syntaxe:
+java -cp out be.ephec.network.receiver.Receiver <port> <fichier_sortie>
+
+exemple:
+java -cp out be.ephec.network.receiver.Receiver 12345 output.txt
+
+
+Lancement du Sender:
+syntaxe:
+java -cp out be.ephec.network.sender.Sender <ip_receiver> <port> <fichier_a_envoyer>
+
+exemple:
+java -cp out be.ephec.network.sender.Sender 127.0.0.1 12345 input.txt

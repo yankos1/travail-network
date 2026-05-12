@@ -19,7 +19,6 @@ public class Receiver {
     private int expectedSeqNum; //prochain seq attendu de l'emetteur
 
     private final TreeMap<Integer, byte[]> buffer = new TreeMap<>();
-    private final Set<Integer> receivedSeqs = new HashSet<>();
 
     static void main(String[] args){
         if (args.length != 2) {
@@ -101,7 +100,6 @@ public class Receiver {
 
     private void receiveFile(String file) throws Exception {
         try (FileOutputStream fos = new FileOutputStream(file)) {
-
             while (true) {
                 Paquet p = receivePacket();
 
@@ -125,27 +123,24 @@ public class Receiver {
 
 
 
-                if (receivedSeqs.contains(seq)) {
+                if (seq != expectedSeqNum && !isAhead(seq, expectedSeqNum)) {
                     //si la seq existe le paquet est un doublon
-                    System.err.println("Doublon recu : " + seq);
+                    System.err.println("[DOUBLON DETECTE] seq= " + seq);
 
                     sendAck((expectedSeqNum - 1) & 0xFFFF);//dernier ack
 
                     continue;
                 }
-                receivedSeqs.add(seq);
 
                 //a : exactement paquet attendu
                 if (seq == expectedSeqNum) {
                     fos.write(data);
-                    receivedSeqs.remove(seq); //nettoyage memoire
                     expectedSeqNum = Paquet.nextSeq(expectedSeqNum);
 
                     //vider le buffer
                     while (buffer.containsKey(expectedSeqNum)) {
                         byte[] nextData = buffer.remove(expectedSeqNum);
                         fos.write(nextData);
-                        receivedSeqs.remove(expectedSeqNum); //nettoyage memoire
                         expectedSeqNum = Paquet.nextSeq(expectedSeqNum);
                     }
                     sendAck((expectedSeqNum -1)& 0xFFFF);

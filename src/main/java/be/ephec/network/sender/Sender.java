@@ -58,10 +58,12 @@ public class Sender {
             }
 
             // envoie du fichier
-            sendFile(fichier);
+            boolean succes = sendFile(fichier);
 
             //fermeture
-            performClosing();
+            if (succes){
+                performClosing();
+            }
 
         } catch (IOException e) {
             System.err.println(e.getMessage());
@@ -74,7 +76,7 @@ public class Sender {
 
     }
 
-    private void sendFile(String filePath) throws IOException {
+    private boolean  sendFile(String filePath) throws IOException {
         File file = new File(filePath);
         try (FileInputStream fis = new FileInputStream(file)) {
             byte[] buffer = new byte[CHUNK_SIZE];
@@ -96,6 +98,7 @@ public class Sender {
                     Paquet paquet = new Paquet(currentSeqNum, false, false, false, false, data);
 
                     sendPacket(paquet);
+
                     paquetNonAck.put(currentSeqNum, paquet);
                     System.out.println("[SEND DATA] seq=" + currentSeqNum);
                     currentSeqNum = Paquet.nextSeq(currentSeqNum);
@@ -148,12 +151,13 @@ public class Sender {
 
                     if (retransmissionAttempts >= MAX_ATTEMPTS) {
                         System.err.println("Echec de transmission après 3 tentatives");
-                        return;
+                        return false;
                     }
                     retransmitUnackedPackets();
                 }
             }
-            }
+        }
+        return true;
     }
 
     private boolean performHandShake() throws IOException {
@@ -211,7 +215,6 @@ public class Sender {
         } catch (IOException e) {
             System.err.println("Erreur lors de la fermeture -");
         }
-
     }
 
     private void sendPacket(Paquet p) throws IOException {
