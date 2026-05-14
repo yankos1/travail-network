@@ -61,7 +61,7 @@ public class Sender {
             boolean succes = sendFile(fichier);
 
             //fermeture
-            if (succes){
+            if (succes) {
                 performClosing();
             }
 
@@ -76,7 +76,7 @@ public class Sender {
 
     }
 
-    private boolean  sendFile(String filePath) throws IOException {
+    private boolean sendFile(String filePath) throws IOException {
         File file = new File(filePath);
         try (FileInputStream fis = new FileInputStream(file)) {
             byte[] buffer = new byte[CHUNK_SIZE];
@@ -87,7 +87,7 @@ public class Sender {
             while (!endOfFile || !paquetNonAck.isEmpty()) {
                 //remplir la window
                 while (!endOfFile && paquetNonAck.size() < windowSize) {
-                    int bytesRead =  fis.read(buffer);
+                    int bytesRead = fis.read(buffer);
 
                     if (bytesRead == -1) {
                         endOfFile = true;
@@ -218,10 +218,10 @@ public class Sender {
     }
 
     private void sendPacket(Paquet p) throws IOException {
-            byte[] bytes = p.toBytes();
+        byte[] bytes = p.toBytes();
 
-            DatagramPacket dp = new DatagramPacket(bytes, bytes.length, receiverAddress, receiverPort);
-            socket.send(dp);
+        DatagramPacket dp = new DatagramPacket(bytes, bytes.length, receiverAddress, receiverPort);
+        socket.send(dp);
     }
 
     private Paquet receivePacket() throws IOException {
